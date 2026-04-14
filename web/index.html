@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="PDF Slicer -- Extract and combine PDF pages">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="PDF Slicer">
+  <link rel="manifest" href="manifest.json">
+  <title>PDF Slicer</title>
+
+  <!-- pdf.js -- renders PDF pages as canvas bitmaps -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- pdf-lib -- creates and manipulates PDF documents -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+
+  <script>
+    // Configure pdf.js web worker.
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    // -- JS helpers called from Dart via @JS() interop ----------------------
+
+    // Renders every page of the given PDF as a JPEG data-URL thumbnail.
+    // Returns { count: number, thumbnails: string[] }.
+    async function renderPdfThumbnails(uint8Array) {
+      // Defensive copy -- Dart's .toJS may pass a buffer view that detaches.
+      var data = new Uint8Array(uint8Array.buffer.slice(
+        uint8Array.byteOffset,
+        uint8Array.byteOffset + uint8Array.byteLength
+      ));
+      var pdf = await pdfjsLib.getDocument({ data: data }).promise;
+      var thumbnails = [];
+      for (var i = 1; i <= pdf.numPages; i++) {
+        var page = await pdf.getPage(i);
+        var baseVp = page.getViewport({ scale: 1 });
+        var scale = 220 / baseVp.width;
+        var vp = page.getViewport({ scale: Math.max(scale, 0.35) });
+        var canvas = document.createElement('canvas');
+        canvas.width = vp.width;
+        canvas.height = vp.height;
+        var ctx = canvas.getContext('2d');
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        thumbnails.push(canvas.toDataURL('image/jpeg', 0.8));
+      }
+      return { count: pdf.numPages, thumbnails: thumbnails };
+    }
+
+    // Extracts the pages at the given 0-based indices into a new PDF.
+    // Returns a Uint8Array of the new PDF bytes.
+    async function extractPdfPages(uint8Array, pageIndices) {
+      // Defensive copy.
+      var data = new Uint8Array(uint8Array.buffer.slice(
+        uint8Array.byteOffset,
+        uint8Array.byteOffset + uint8Array.byteLength
+      ));
+      var PDFDocument = PDFLib.PDFDocument;
+      var srcDoc = await PDFDocument.load(data, { ignoreEncryption: true });
+      var newDoc = await PDFDocument.create();
+      for (var j = 0; j < pageIndices.length; j++) {
+        var idx = pageIndices[j];
+        var copied = await newDoc.copyPages(srcDoc, [idx]);
+        newDoc.addPage(copied[0]);
+      }
+      return await newDoc.save();
+    }
+
+    // Triggers a browser-native file download.
+    function triggerDownload(uint8Array, filename) {
+      var blob = new Blob([uint8Array], { type: 'application/octet-stream' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function() { URL.revokeObjectURL(url); }, 30000);
+    }
+  </script>
+
+  <style>
+    body { background: #111; margin: 0; min-height: 100vh; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
